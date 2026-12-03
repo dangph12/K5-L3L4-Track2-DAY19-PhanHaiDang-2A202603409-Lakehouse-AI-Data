@@ -236,15 +236,6 @@ def reembed_incremental(
 
 
 def run_hash_keyed_reembed_drill() -> Dict[str, Any]:
-    """Run incremental re-embedding on v1 (8 chunks) -> v2 (2 changed chunks) -> MRL dim cutover (64 -> 128).
-
-    Expected return keys:
-        - initial_embed_calls: int          (should be 8)
-        - incremental_embed_calls: int      (should be 2 — ONLY changed chunks!)
-        - cutover_dim128_calls: int         (should be 8)
-        - total_embedding_rows: int         (8 initial + 2 changed at dim64 + 8 at dim128 = 18)
-        - has_both_dim64_and_dim128: bool   (True — vector coexistence!)
-    """
     embedder = DeterministicMrlEmbedder()
     v1_chunks = json.loads((RAW_DATA_DIR / "logix_corpus_v1.json").read_text(encoding="utf-8"))
     v2_chunks = json.loads((RAW_DATA_DIR / "logix_corpus_v2_update.json").read_text(encoding="utf-8"))
@@ -283,12 +274,37 @@ def run_partition_pruning_drill(warehouse_dir: Optional[Path] = None) -> Dict[st
     append each document's chunks into separate data files by depot/region, and verify
     `explain_pruning(region_prefix='HN', depot_id='HN-CG')` skips non-matching files (`files_pruned >= 2`).
     """
-    _ = warehouse_dir
+    base_dir = Path(warehouse_dir) if warehouse_dir is not None else Path(tempfile.mkdtemp(prefix="lab19_m5_"))
+    base_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Tạo bảng có partition_spec: bucket(4, depot_id) và truncate(2, region)
+    catalog = LocalIcebergCatalog(base_dir)
+    table = catalog.create_table(
+        "logix.policy_chunks_partitioned",
+        format_version=2,
+        partition_spec={"depot_buckets": 4, "region_truncate": 2},
+    )
+
+    # 2. Nhóm 8 chunks từ v1 theo từng depot_id (HN-CG, HN-DD, SG-Q1, DN-HC)
+    #    và append riêng từng nhóm để tạo 4 data files (mỗi file có nhãn partition riêng trong manifest)
+    v1_rows = json.loads((RAW_DATA_DIR / "logix_corpus_v1.json").read_text(encoding="utf-8"))
+    rows_by_depot: Dict[str, List[Dict[str, Any]]] = {}
+    for row in v1_rows:
+        row["chunk_hash"] = compute_chunk_hash(row["text"])
+        rows_by_depot.setdefault(row["depot_id"], []).append(row)
+
+    for depot_rows in rows_by_depot.values():
+        table.append_rows(depot_rows)
+
+    # 3. Hỏi kế hoạch đọc (pruning plan) cho region_prefix="HN" và depot_id="HN-CG"
+    plan = table.explain_pruning(region_prefix="HN", depot_id="HN-CG")
+    matched_chunk_ids = sorted(row["chunk_id"] for row in plan["matched_rows"])
+
     return {
-        "total_files": 0,
-        "files_scanned": 0,
-        "files_pruned": 0,
-        "matched_chunk_ids": [],
+        "total_files": plan["total_files"],
+        "files_scanned": plan["files_scanned"],
+        "files_pruned": plan["files_pruned"],
+        "matched_chunk_ids": matched_chunk_ids,
     }
 
 
