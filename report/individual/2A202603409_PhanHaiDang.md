@@ -6,7 +6,7 @@
 - MSSV: 2A202603409
 - Lớp: L3, Track 2
 - Repo bài nộp: https://github.com/dangph12/K5-L3L4-Track2-DAY19-PhanHaiDang-2A202603409-Lakehouse-AI-Data
-- Commit được nộp: CP1: 6f5e077 · CP2: 1b287b1 · CP3: ebb2eed · CP4: 40e80a7 · CP5: 9993493 · S1: 1b7275f · Results: 1952eb1
+- Commit được nộp: CP1: 6f5e077 · CP2: 1b287b1 · CP3: ebb2eed · CP4: 40e80a7 · CP5: 9993493 · S1: 1b7275f · Results: 1952eb1 · Report & Logs: 9a61c9a
 - Python, hệ điều hành và phiên bản dependency thực tế: Python 3.13.14 · Windows 10 (10.0.19045) · numpy 2.5.5 · pytest 8.4.2
 
 ## 2. Tóm tắt cách làm
