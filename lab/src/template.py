@@ -116,12 +116,47 @@ def run_direct_vs_catalog_drill(warehouse_dir: Optional[Path] = None) -> Dict[st
         - catalog_count_after_write: int
         - catalog_snapshot_advanced: bool
     """
-    _ = warehouse_dir
+    base_dir = Path(warehouse_dir) if warehouse_dir is not None else Path(tempfile.mkdtemp(prefix="lab19_m2_"))
+    base_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Tạo catalog, tạo bảng và nạp 8 chunks từ v1 -> snap_before
+    catalog = LocalIcebergCatalog(base_dir)
+    table = catalog.create_table("logix.policy_chunks", format_version=2)
+    v1_rows = json.loads((RAW_DATA_DIR / "logix_corpus_v1.json").read_text(encoding="utf-8"))
+    for row in v1_rows:
+        row["chunk_hash"] = compute_chunk_hash(row["text"])
+    snap_before, _ = table.append_rows(v1_rows)
+
+    # 2. Đọc trực tiếp qua đường dẫn metadata (chỉ đọc) và thử ghi để xác nhận bị chặn
+    direct_reader = DirectPathTableReader(table.metadata_path)
+    direct_rows = direct_reader.read_rows()
+    direct_write_blocked = False
+    try:
+        direct_reader.write_rows([{"chunk_id": "X", "text": "fail"}])
+    except PermissionError:
+        direct_write_blocked = True
+
+    # 3. Mở lại bảng qua Catalog để ghi atomic thêm 1 chunk mới
+    cat_table = catalog.load_table("logix.policy_chunks")
+    extra_text = "Bo sung quy dinh bao quan don hang giao trong ngay tai buu cuc HN-CG."
+    extra_chunk = {
+        "doc_id": "POL-ADD-05",
+        "doc_version": 1,
+        "team": "dispatch",
+        "depot_id": "HN-CG",
+        "region": "HN-NORTH",
+        "chunk_id": "CHUNK-ADD-05A",
+        "text": extra_text,
+        "chunk_hash": compute_chunk_hash(extra_text),
+    }
+    snap_after, _ = cat_table.append_rows([extra_chunk])
+    after_rows = cat_table.read_rows()
+
     return {
-        "direct_read_count": 0,
-        "direct_write_blocked": False,
-        "catalog_count_after_write": 0,
-        "catalog_snapshot_advanced": False,
+        "direct_read_count": len(direct_rows),
+        "direct_write_blocked": direct_write_blocked,
+        "catalog_count_after_write": len(after_rows),
+        "catalog_snapshot_advanced": snap_after > snap_before,
     }
 
 
